@@ -75,7 +75,7 @@ The local `id` is only for in-app operations (render/edit/delete/resume). The se
 
 - Export: UTF-8 BOM; 22 columns: `ID, Client, Start Time, Arrival Time, End Time, Total Duration, Travel Duration, On-Site Duration, Decimal Hours, Billable Time, Start Mileage, Arrival Mileage, Travel Miles, Remote, Notes, Parts Used, Start ISO, End ISO, Arrival ISO, Invoice Number, Updated At, Client ID`
 - Human-readable columns are rendered on export (not stored). The trailing ISO columns are offset-bearing (`2026-09-15T09:00:00.000-04:00`) so both the instant and wall-clock round-trip; import uses them for `*Ms`/`*Offset`.
-- Import accepts 19 (no invoice), 20 (invoice), 21 (invoice + updatedAt), or 22 (invoice + updatedAt + clientId) columns. `invoiceNumber` defaults to `""` when absent; `clientId` is reused when present (else `generateUuid()`), and rows whose `clientId` already exists locally are skipped. Durations are parsed from `HH:MM:SS`. Import ends with `syncAfterWrite()`.
+- Import requires exactly 22 columns (the current export format). `clientId` is reused when present (else `generateUuid()`), and rows whose `clientId` already exists locally are skipped. Notes/Parts round-trip verbatim (kept as stored); durations are parsed from `HH:MM:SS`. Import ends with `syncAfterWrite()`.
 
 ## Reports & Printing
 

@@ -156,6 +156,61 @@ test('exports Client ID and reuses it on import, then syncs', async ({ page }) =
   await expect.poll(() => posts.some((p) => (p.logs || []).some((l) => l.clientId === 'csv-import-1'))).toBe(true);
 });
 
+test('CSV export -> import round-trips notes and parts verbatim', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('authToken', 'tok');
+    localStorage.setItem('userId', 'u1');
+    localStorage.setItem('activeUserId', 'u1');
+    localStorage.setItem('syncProtocolVersion', '2');
+  });
+  await mockApi(page);
+  await openApp(page);
+  const notes = 'Line one.  Second line with two spaces.\n\nIndented\tline';
+  await seedLogs(page, [
+    baseLog({ clientId: 'csv-notes-1', client: 'Notes Co', notes, parts: 'Bolt\nScrew', updatedAt: Date.now() })
+  ]);
+
+  await page.click('#btnCsv');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#btnCsvExport')]);
+  const csvPath = await download.path();
+  const csv = readFileSync(csvPath, 'utf8');
+  // The Notes field must contain the raw text, not a re-formatted sentence split.
+  expect(csv).toContain('Line one.  Second line with two spaces.');
+  expect(csv).toContain('\n\n');
+
+  // Re-import the app's own export into a fresh-ish state and confirm verbatim.
+  const importPath = join(mkdtempSync(join(tmpdir(), 'tt-csv-rt-')), 'rt.csv');
+  writeFileSync(importPath, csv, 'utf8');
+  await page.setInputFiles('#btnImportCsv', importPath);
+  await page.waitForTimeout(300);
+
+  const logs = await readLogs(page);
+  const imported = logs.find((l) => l.clientId === 'csv-notes-1' && l.client === 'Notes Co');
+  expect(imported).toBeTruthy();
+  // Imported row must carry the exact notes/parts bytes (no .trim()/sentence-split loss).
+  expect(imported.notes).toBe(notes);
+  expect(imported.parts).toBe('Bolt\nScrew');
+});
+
+test('empty notes are stored as empty, not a sentinel placeholder', async ({ page }) => {
+  await mockApi(page);
+  await openApp(page);
+  await page.evaluate(() => hideAuthModal());
+
+  // Manual entry with blank notes must persist an empty string.
+  await page.click('#btnAddEntry');
+  await page.fill('#addClient', 'Blank Notes Co');
+  await page.fill('#addStartTime', '2026-09-15T09:00');
+  await page.fill('#addEndTime', '2026-09-15T10:00');
+  await page.click('#btnSaveAdd');
+  await page.waitForTimeout(300);
+
+  const logs = await readLogs(page);
+  const log = logs.find((l) => l.client === 'Blank Notes Co');
+  expect(log).toBeTruthy();
+  expect(log.notes).toBe('');
+});
+
 test('chunks large pushes to the server batch cap', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('authToken', 'tok');
@@ -255,4 +310,58 @@ test('applies a large pull (adds, updates, tombstones) in one transaction', asyn
   expect(byClient['pull-upd'].client).toBe('Server Name');
   expect(logs.filter((l) => String(l.clientId).startsWith('pull-new-')).length).toBe(298);
   expect(await page.evaluate(() => Number(localStorage.getItem('lastSyncTime')))).toBeGreaterThan(0);
+});
+
+test('invoicing mode preserves notes whitespace and newlines across edit/save', async ({ page }) => {
+  await mockApi(page);
+  await openApp(page);
+  await seedLogs(page, [
+    baseLog({ clientId: 'inv-notes-1', client: 'Inv Co', notes: 'First line.  Second line.\n\nIndented  details' })
+  ]);
+
+  await page.evaluate(() => hideAuthModal());
+  await page.evaluate(() => enterInvoicingMode());
+  await page.waitForFunction(() => document.querySelectorAll('.invoicing-row').length === 1);
+
+  // Focus the notes cell, then blur it, simulating an in-place edit/save.
+  const cell = page.locator('.inv-cell-notes[data-id]').first();
+  await cell.focus();
+  await cell.blur();
+  await page.waitForTimeout(200);
+
+  const logs = await readLogs(page);
+  const log = logs.find((l) => l.clientId === 'inv-notes-1');
+  // Newlines and internal whitespace must survive the round-trip through the
+  // formatted <br>-based display (only leading/trailing whitespace is trimmed).
+  expect(log.notes).toBe('First line.  Second line.\n\nIndented  details');
+});
+
+test('invoicing mode keeps previously edited notes intact when another field is saved', async ({ page }) => {
+  await mockApi(page);
+  await openApp(page);
+  await seedLogs(page, [
+    baseLog({ clientId: 'inv-notes-2', client: 'Inv Co', notes: 'Alpha  beta.\n\nGamma delta.', invoiceNumber: 'INV-1' })
+  ]);
+
+  await page.evaluate(() => hideAuthModal());
+  await page.evaluate(() => enterInvoicingMode());
+  await page.waitForFunction(() => document.querySelectorAll('.invoicing-row').length === 1);
+
+  // Edit and persist the notes cell first.
+  const notesCell = page.locator('.inv-cell-notes[data-id]').first();
+  await notesCell.focus();
+  await notesCell.blur();
+  await page.waitForTimeout(200);
+
+  // Then save a different editable field (invoice number) in the same row.
+  const invoiceCell = page.locator('.inv-cell-invoice[data-id]').first();
+  await invoiceCell.focus();
+  await invoiceCell.fill('INV-2');
+  await invoiceCell.blur();
+  await page.waitForTimeout(200);
+
+  const logs = await readLogs(page);
+  const log = logs.find((l) => l.clientId === 'inv-notes-2');
+  expect(log.notes).toBe('Alpha  beta.\n\nGamma delta.');
+  expect(log.invoiceNumber).toBe('INV-2');
 });

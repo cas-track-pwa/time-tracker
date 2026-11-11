@@ -643,7 +643,7 @@ btnSaveLog.addEventListener('click', () => {
         }
     }
 
-    pendingNotes = notesInput.value.trim() || "No notes provided.";
+    pendingNotes = notesInput.value.trim();
     pendingBillableTime = selectedBillableTime;
 
     notesModal.classList.add('hidden');
@@ -784,8 +784,8 @@ function mergeResumeIntoLog() {
         log.durationMs = newDurationMs;
 
         const sessionNote = pendingNotes;
-        if (sessionNote && sessionNote !== 'No notes provided.') {
-            const existing = (log.notes && log.notes !== 'No notes provided.') ? log.notes : '';
+        if (sessionNote && sessionNote.trim() !== '') {
+            const existing = (log.notes && log.notes.trim() !== '') ? log.notes : '';
             log.notes = existing ? (existing + ' | ' + sessionNote) : sessionNote;
         }
 
@@ -979,11 +979,12 @@ function renderLogs() {
                 html += '<div class="log-travel-details"><span>🚗 Travel Miles: ' + log.travelMileage + ' mi</span></div>';
             }
 
+            const notesDisplay = (log.notes && log.notes.trim() !== '') ? '"' + escapeHtml(log.notes) + '"' : '<em style="color:var(--text-muted, #9ca3af);">No notes</em>';
             if (log.billableTime && log.billableTime !== '1') {
                 const billableDisplay = log.billableTime === 'sales call' ? log.billableTime : log.billableTime + 'h';
-                html += '<p class="log-notes"><strong>Billable:</strong> ' + escapeHtml(billableDisplay) + ' | "' + escapeHtml(log.notes) + '"</p>';
+                html += '<p class="log-notes"><strong>Billable:</strong> ' + escapeHtml(billableDisplay) + ' | ' + notesDisplay + '</p>';
             } else {
-                html += '<p class="log-notes">"' + escapeHtml(log.notes) + '"</p>';
+                html += '<p class="log-notes">' + notesDisplay + '</p>';
             }
 
             if (log.parts && log.parts.trim() !== '') {
@@ -1193,7 +1194,7 @@ btnSaveEdit.addEventListener('click', () => {
         let selectedBillableTime = editBillableTime.value ? editBillableTime.value : '1';
 
         log.client = clientVal;
-        log.notes = editNotes.value.trim() || "No notes provided.";
+        log.notes = editNotes.value.trim();
         log.parts = editParts.value ? editParts.value.trim() : '';
         log.billableTime = selectedBillableTime;
         log.invoiceNumber = editInvoiceNumber.value.trim();
@@ -1283,7 +1284,7 @@ btnSaveAdd.addEventListener('click', () => {
     const startTimeVal = addStartTime.value;
     const endTimeVal = addEndTime.value;
     const arrivalTimeVal = addArrivalTime.value;
-    const notes = addNotes.value.trim() || "No notes provided.";
+    const notes = addNotes.value.trim();
 
     if (!client || !startTimeVal || !endTimeVal) {
         alert("Please fill in all required fields.");
@@ -1429,13 +1430,10 @@ if (lines.length < 2) {
 }
 
     const headers = lines[0].split(',');
-    const currentHeaderCount = 19;
-    const invoiceHeaderCount = 20;
-    const updatedAtHeaderCount = 21;
-    const clientIdHeaderCount = 22;
+    const requiredHeaderCount = 22;
 
-    if (headers.length !== currentHeaderCount && headers.length !== invoiceHeaderCount && headers.length !== updatedAtHeaderCount && headers.length !== clientIdHeaderCount) {
-        alert('Invalid CSV format. Expected ' + currentHeaderCount + ', ' + invoiceHeaderCount + ', ' + updatedAtHeaderCount + ', or ' + clientIdHeaderCount + ' columns, found ' + headers.length + '.');
+    if (headers.length !== requiredHeaderCount) {
+        alert('Invalid CSV format. Expected ' + requiredHeaderCount + ' columns, found ' + headers.length + '.');
         btnImportCsv.value = '';
         return;
     }
@@ -1443,23 +1441,16 @@ if (lines.length < 2) {
 const newLogs = [];
 for (let i = 1; i < lines.length; i++) {
     const row = parseCsvRow(lines[i]);
-    if (row.length >= 19) {
+    if (row.length >= 22) {
     const durationStr = row[5].replace(/^\"|\"$/g, '');
     const travelDurStr = row[6].replace(/^\"|\"$/g, '');
     const onSiteDurStr = row[7].replace(/^\"|\"$/g, '');
 
-    const hasInvoice = row.length >= 20;
-    const hasUpdatedAt = row.length >= 21;
-    const hasClientId = row.length >= 22;
-    const invoiceIdx = hasInvoice ? 19 : null;
-    const updatedAtIdx = hasUpdatedAt ? 20 : null;
-    const clientIdIdx = hasClientId ? 21 : null;
-
     const startIso = row[16] ? row[16].replace(/^\"|\"$/g, '') : '';
     const endIso = row[17] ? row[17].replace(/^\"|\"$/g, '') : '';
     const arrivalIso = row[18] ? row[18].replace(/^\"|\"$/g, '') : '';
-    const updatedAtIso = updatedAtIdx !== null && row[updatedAtIdx] ? row[updatedAtIdx].replace(/^\"|\"$/g, '') : '';
-    const clientIdValue = clientIdIdx !== null && row[clientIdIdx] ? row[clientIdIdx].replace(/^\"|\"$/g, '') : '';
+    const updatedAtIso = row[20] ? row[20].replace(/^\"|\"$/g, '') : '';
+    const clientIdValue = row[21] ? row[21].replace(/^\"|\"$/g, '') : '';
 
     const startMs = new Date(startIso).getTime();
     const endMs = new Date(endIso).getTime();
@@ -1488,7 +1479,7 @@ const log = {
         arrivalMileage: row[11] !== '' ? parseFloat(row[11]) : null,
         travelMileage: row[12] !== '' ? parseFloat(row[12]) : null,
          isRemote: row[13].replace(/^\"|\"$/g, '').toLowerCase() === 'true',
-         invoiceNumber: invoiceIdx !== null ? row[invoiceIdx].replace(/^\"|\"$/g, '') : "",
+         invoiceNumber: row[19].replace(/^\"|\"$/g, ''),
          clientId: clientIdValue || generateUuid(),
          updatedAt: isNaN(updatedAtMs) ? null : updatedAtMs,
          lastSyncedUpdatedAt: null,
@@ -1772,12 +1763,15 @@ function exportToCSV() {
     };
 }
 
-function formatNotesForCsv(notes) {
-    if (!notes || notes.trim() === '') return '""';
-    const sentences = notes.trim().split(/(?<=[.!?])\s+|\r?\n+/).filter(s => s.trim() !== '');
-    if (sentences.length === 0) return '""';
-    const formatted = sentences.map(sentence => sentence.trim()).join("\r\n");
-    return '"' + formatted.replace(/"/g, '""') + '"';
+// Emit the raw text verbatim (escaped) so whitespace/newlines survive a
+// CSV export -> import round-trip. The header says Notes/Parts Used are
+// human-readable, but the import reads them straight back into the stored
+// fields, so no reformatting or trimming may happen here. Only the quoting
+// and double-quote escaping that CSV requires.
+function formatNotesForCsv(text) {
+    if (text === undefined || text === null) return '""';
+    const value = String(text);
+    return '"' + value.replace(/"/g, '""') + '"';
 }
 
 function formatNotesDisplay(notes) {
@@ -3054,6 +3048,19 @@ invoicingGrid.querySelectorAll('th[data-col]').forEach(th => {
         }
         renderInvoicingMode();
     });
+});
+
+// Revert the formatted notes display to the raw stored text before the user
+// edits it, so whitespace/newlines are preserved instead of being dropped by
+// the <br>-based display formatting when the cell is re-read on save.
+invoicingGridBody.addEventListener('focusin', (e) => {
+    const cell = e.target;
+    if (!cell.hasAttribute('contenteditable')) return;
+    if (cell.getAttribute('data-field') !== 'notes') return;
+    const raw = cell.getAttribute('data-original') || '';
+    if (cell.textContent !== raw) {
+        cell.textContent = raw;
+    }
 });
 
 invoicingGridBody.addEventListener('keydown', (e) => {
