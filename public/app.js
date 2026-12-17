@@ -182,11 +182,11 @@ function restoreTimerState() {
         if (hasTravel && requestMileage && startMileage === null) {
             startMileageInput.value = '';
             startMileageModal.classList.remove('hidden');
-            startMileageInput.focus();
+            startMileageInput.focus({ preventScroll: true });
         } else if (hasTravel && requestMileage && arrivalMileage === null && arrivalTime) {
             arrivalMileageInput.value = '';
             arrivalMileageModal.classList.remove('hidden');
-            arrivalMileageInput.focus();
+            arrivalMileageInput.focus({ preventScroll: true });
         }
     };
 }
@@ -332,6 +332,8 @@ const partsInput = document.getElementById('partsInput');
 const btnSaveParts = document.getElementById('btnSaveParts');
 const btnSkipParts = document.getElementById('btnSkipParts');
 
+document.querySelectorAll('main .modal-overlay').forEach((modal) => document.body.appendChild(modal));
+
 function updateTimerButtons(state) {
     if (state === 'idle') {
         if (startButtonsGroup) startButtonsGroup.classList.remove('hidden');
@@ -386,7 +388,7 @@ function startTimer(type) {
     if (hasTravel && requestMileage) {
         startMileageInput.value = '';
         startMileageModal.classList.remove('hidden');
-        startMileageInput.focus();
+        startMileageInput.focus({ preventScroll: true });
     } else {
         startMileage = null;
     }
@@ -445,7 +447,7 @@ if (btnEndTimer) {
             input.checked = (input.value === '1');
         }
         notesModal.classList.remove('hidden');
-        notesInput.focus();
+        notesInput.focus({ preventScroll: true });
     });
 }
 
@@ -475,7 +477,7 @@ btnMarkArrival.addEventListener('click', () => {
     if (requestMileage) {
         arrivalMileageInput.value = '';
         arrivalMileageModal.classList.remove('hidden');
-        arrivalMileageInput.focus();
+        arrivalMileageInput.focus({ preventScroll: true });
     } else {
         arrivalMileage = null;
     }
@@ -657,7 +659,7 @@ btnSaveLog.addEventListener('click', () => {
     } else {
         partsInput.value = '';
         partsModal.classList.remove('hidden');
-        partsInput.focus();
+        partsInput.focus({ preventScroll: true });
     }
 });
 
@@ -1776,9 +1778,10 @@ function formatNotesForCsv(text) {
 
 function formatNotesDisplay(notes) {
     if (!notes || notes.trim() === '') return '&mdash;';
-    const sentences = notes.trim().split(/(?<=[.!?])\s+|\r?\n+/).filter(s => s.trim() !== '');
-    if (sentences.length === 0) return '&mdash;';
-    return sentences.map(s => escapeHtml(s.trim())).join('<br>');
+    return notes.trim().split(/\r?\n/).map((line) => {
+        const sentences = line.split(/(?<=[.!?])\s+/).filter((s) => s.trim() !== '');
+        return sentences.map((s) => escapeHtml(s.trim())).join('<br>');
+    }).join('<br>');
 }
 
 btnCancelReportRange.addEventListener('click', () => {
@@ -3050,17 +3053,29 @@ invoicingGrid.querySelectorAll('th[data-col]').forEach(th => {
     });
 });
 
-// Revert the formatted notes display to the raw stored text before the user
-// edits it, so whitespace/newlines are preserved instead of being dropped by
-// the <br>-based display formatting when the cell is re-read on save.
+function notesCellHtml(raw) {
+    if (!raw || raw.trim() === '') return '';
+    return formatNotesDisplay(raw);
+}
+
+function readNotesCell(cell) {
+    const clone = cell.cloneNode(true);
+    clone.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+    return clone.textContent.trim();
+}
+
+// Keep the formatted notes display while editing so the visible line breaks
+// survive copy/paste; only rewrite the stored notes when the text changed.
 invoicingGridBody.addEventListener('focusin', (e) => {
     const cell = e.target;
     if (!cell.hasAttribute('contenteditable')) return;
     if (cell.getAttribute('data-field') !== 'notes') return;
     const raw = cell.getAttribute('data-original') || '';
-    if (cell.textContent !== raw) {
-        cell.textContent = raw;
+    const html = notesCellHtml(raw);
+    if (cell.innerHTML !== html) {
+        cell.innerHTML = html;
     }
+    cell.setAttribute('data-edit-baseline', readNotesCell(cell));
 });
 
 invoicingGridBody.addEventListener('keydown', (e) => {
@@ -3075,8 +3090,40 @@ invoicingGridBody.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
         e.preventDefault();
         const original = cell.getAttribute('data-original') || '';
-        cell.textContent = original;
+        if (cell.getAttribute('data-field') === 'notes') {
+            cell.innerHTML = notesCellHtml(original);
+            cell.setAttribute('data-edit-baseline', readNotesCell(cell));
+        } else {
+            cell.textContent = original;
+        }
         cell.blur();
+    }
+});
+
+invoicingGridBody.addEventListener('paste', (e) => {
+    const cell = e.target;
+    if (!cell.hasAttribute('contenteditable')) return;
+    if (cell.getAttribute('data-field') !== 'notes') return;
+    const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+    e.preventDefault();
+    if (!text) return;
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return;
+    const range = selection.getRangeAt(0);
+    const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    const fragment = document.createDocumentFragment();
+    lines.forEach((line, index) => {
+        if (index > 0) fragment.appendChild(document.createElement('br'));
+        if (line) fragment.appendChild(document.createTextNode(line));
+    });
+    const lastNode = fragment.lastChild;
+    range.deleteContents();
+    range.insertNode(fragment);
+    if (lastNode) {
+        range.setStartAfter(lastNode);
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
     }
 });
 
@@ -3089,9 +3136,17 @@ invoicingGridBody.addEventListener('blur', function(e) {
 async function saveInvoicingCell(cell) {
     const field = cell.getAttribute('data-field');
     const id = parseInt(cell.getAttribute('data-id'));
-    const value = cell.textContent.trim();
-
     if (!field || isNaN(id)) return;
+
+    let value;
+    if (field === 'notes') {
+        value = readNotesCell(cell);
+        const baseline = cell.getAttribute('data-edit-baseline');
+        cell.removeAttribute('data-edit-baseline');
+        if (baseline !== null && value === baseline) return;
+    } else {
+        value = cell.textContent.trim();
+    }
 
     cell.setAttribute('data-original', value);
     cell.classList.add('inv-row-saving');
