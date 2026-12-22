@@ -18,7 +18,7 @@ No client frameworks or dependencies — vanilla JS, HTML, CSS. The Worker uses 
 | `public/icons/` | Icon assets (PNG, SVG, maskable, Apple touch) |
 | `worker.js` | Cloudflare Worker API: auth + offline-first sync |
 | `wrangler.toml` | KV/D1 bindings, dev server, `[assets]` → `public/` |
-| `migrations/001–008*.sql` | D1 schema history |
+| `migrations/001–009*.sql` | D1 schema history |
 | `test/` | Vitest Worker API tests (`@cloudflare/vitest-pool-workers`) |
 | `e2e/` | Playwright client tests (`static-server.mjs` serves `public/`; `/api/**` is stubbed) |
 | `playwright.config.ts` | Playwright config (chromium, service workers blocked, static web server) |
@@ -99,8 +99,8 @@ Routes: `POST /api/auth/register|login|logout`, `PUT /api/auth/password`, `POST 
 
 Bindings (wrangler.toml): `DB` (D1), `TIME_TRACKER_KV` (token blocklist `bl_<token>`, sync marker `sync_<userId>`), `JWT_SECRET`, `FALLBACK_ALLOWED_USERS`, `ALLOWED_ORIGIN`, `ASSETS`.
 
-- Tokens: HMAC-SHA256 `base64(payload).base64(sig)`, payload `{ userId, email, exp }`, 30-day expiry. Logout adds the token to the KV blocklist.
-- Passwords: PBKDF2 (100k iterations, SHA-256, 16-byte salt).
+- Tokens: HMAC-SHA256 `base64(payload).base64(sig)`, payload `{ userId, email, tv, exp }`, 30-day expiry. `tv` is the user's `token_version` (legacy tokens without `tv` count as 0) and is checked against the database on every authenticated request. Password changes increment `token_version`, invalidating all previously issued tokens, and return a fresh token for the current session. Logout adds the token to the KV blocklist.
+- Passwords: PBKDF2 (100k iterations, SHA-256, 16-byte salt). Registration and password changes require at least 8 characters.
 - Allowlist: `isUserAllowed()` reads KV `allowed_users`, falling back to `FALLBACK_ALLOWED_USERS`.
 - `sanitizeClientTimestamp()` clamps client `updated_at` values >5 min ahead of the server clock so future timestamps can't poison the pull cursor.
 - `MAX_SYNC_BATCH_SIZE = 250`: `POST /api/sync` rejects larger batches with `413`; the upsert uses `RETURNING updated_at, server_updated_at` (no follow-up SELECT), and the pull filters the bare `server_updated_at` column so `idx_logs_user_server_updated` is used.
@@ -145,8 +145,8 @@ Tests use the `SELF` fetcher with isolated D1/KV per file. `test/helpers.ts` def
 ```bash
 npx wrangler secret put JWT_SECRET
 npx wrangler secret put ALLOWED_ORIGIN
-npx wrangler d1 execute time-tracker --remote --file migrations/001_initial.sql   # once
+for f in migrations/0*.sql; do npx wrangler d1 execute time-tracker --remote --file "$f"; done   # fresh DB; existing DBs apply pending migrations only
 npm run deploy     # static assets auto-uploaded via [assets]
 ```
 
-Local dev: `npm install`, `npm run dev`, apply schema with `npx wrangler d1 execute time-tracker --local --file migrations/001_initial.sql`, and create `.dev.vars`.
+Local dev: `npm install`, `npm run dev`, apply all migrations in order with `for f in migrations/0*.sql; do npx wrangler d1 execute time-tracker --local --file "$f"; done`, and create `.dev.vars`.

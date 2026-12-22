@@ -1,5 +1,7 @@
+
+
 // Service Worker for Time Tracker PWA — iOS offline support
-const CACHE_NAME = 'time-tracker-v55';
+const CACHE_NAME = 'time-tracker-v58';
 const urlsToCache = [
   './',
   'index.html',

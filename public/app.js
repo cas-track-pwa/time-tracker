@@ -173,7 +173,7 @@ function restoreTimerState() {
         if (arrivalTime) {
             const travelMs = arrivalTime - startTime;
             const timeString = new Date(arrivalTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            arrivalBadge.textContent = "✓ Arrived at " + timeString + " (Travel: " + formatDuration(travelMs) + ")";
+            arrivalBadge.textContent = "Arrived at " + timeString + " (Travel: " + formatDuration(travelMs) + ")";
             arrivalBadge.classList.remove('hidden');
         }
 
@@ -467,7 +467,7 @@ btnMarkArrival.addEventListener('click', () => {
 
     const travelMs = arrivalTime - startTime;
     const timeString = new Date(arrivalTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    arrivalBadge.textContent = "✓ Arrived at " + timeString + " (Travel: " + formatDuration(travelMs) + ")";
+    arrivalBadge.textContent = "Arrived at " + timeString + " (Travel: " + formatDuration(travelMs) + ")";
     arrivalBadge.classList.remove('hidden');
 
     // After arrival, show the End Timer button
@@ -972,13 +972,13 @@ function renderLogs() {
                 const travelDur = formatDuration(log.travelDurationMs);
                 const onSiteDur = formatDuration(log.onSiteDurationMs);
                 html += '<div class="log-travel-details">';
-                html += '<span>🚗 Travel: ' + escapeHtml(travelDur) + '</span>';
-                html += '<span>💼 Client: ' + escapeHtml(onSiteDur) + '</span>';
+                html += '<span>Travel: ' + escapeHtml(travelDur) + '</span>';
+                html += '<span>Client: ' + escapeHtml(onSiteDur) + '</span>';
                 html += '</div>';
             }
 
             if (!isRemoteEntry && log.travelMileage !== null && log.travelMileage !== undefined) {
-                html += '<div class="log-travel-details"><span>🚗 Travel Miles: ' + log.travelMileage + ' mi</span></div>';
+                html += '<div class="log-travel-details"><span>Travel Miles: ' + log.travelMileage + ' mi</span></div>';
             }
 
             const notesDisplay = (log.notes && log.notes.trim() !== '') ? '"' + escapeHtml(log.notes) + '"' : '<em style="color:var(--text-muted, #9ca3af);">No notes</em>';
@@ -2747,6 +2747,12 @@ authBtn.addEventListener('click', async () => {
         return;
     }
 
+    if (!isLoginMode && password.length < 8) {
+        authError.textContent = 'Password must be at least 8 characters';
+        authError.style.display = 'block';
+        return;
+    }
+
     try {
         const endpoint = isLoginMode ? '/api/auth/login' : '/api/auth/register';
         const response = await fetch(`${API_BASE}${endpoint}`, {
@@ -2835,7 +2841,10 @@ changePasswordBtn.addEventListener('click', async () => {
         const data = await response.json();
 
         if (response.ok && data.success) {
-            changePasswordSuccess.textContent = 'Password updated successfully!';
+            if (data.token) {
+                localStorage.setItem('authToken', data.token);
+            }
+            changePasswordSuccess.textContent = 'Password updated! Other devices have been signed out.';
             changePasswordSuccess.style.display = 'block';
             changePasswordError.style.display = 'none';
             changeCurrentPassword.value = '';
@@ -3197,13 +3206,13 @@ async function saveInvoicingCell(cell) {
 const btnDarkMode = document.getElementById('btnDarkMode');
 
 const isDarkMode = document.documentElement.classList.contains('dark');
-btnDarkMode.textContent = isDarkMode ? '☀️' : '🌙';
+btnDarkMode.textContent = isDarkMode ? 'Light' : 'Dark';
 
 btnDarkMode.addEventListener('click', () => {
     document.documentElement.classList.toggle('dark');
     const isDark = document.documentElement.classList.contains('dark');
     localStorage.setItem('theme', isDark ? 'dark' : 'light');
-    btnDarkMode.textContent = isDark ? '☀️' : '🌙';
+    btnDarkMode.textContent = isDark ? 'Light' : 'Dark';
 });
 
 // Service Worker registration

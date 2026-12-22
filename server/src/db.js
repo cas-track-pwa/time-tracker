@@ -20,4 +20,9 @@ db.pragma('busy_timeout = 5000');
 const schema = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8');
 db.exec(schema);
 
+const userColumns = db.prepare('PRAGMA table_info(users)').all();
+if (!userColumns.some((column) => column.name === 'token_version')) {
+    db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0');
+}
+
 export default db;

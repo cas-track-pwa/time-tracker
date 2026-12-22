@@ -72,6 +72,7 @@ export type ApiStubs = {
   onSyncPost?: (body: any) => any;
   onSyncGet?: (since: number) => any;
   onLogin?: (body: any) => any;
+  onChangePassword?: (body: any) => any;
 };
 
 export async function mockApi(page: Page, stubs: ApiStubs = {}) {
@@ -85,6 +86,10 @@ export async function mockApi(page: Page, stubs: ApiStubs = {}) {
     if (url.includes('/api/auth/login') || url.includes('/api/auth/register')) {
       const body = JSON.parse(request.postData() || '{}');
       return json(stubs.onLogin ? stubs.onLogin(body) : { token: 'tok', userId: 'u1', email: body.email });
+    }
+    if (url.includes('/api/auth/password')) {
+      const body = JSON.parse(request.postData() || '{}');
+      return json(stubs.onChangePassword ? stubs.onChangePassword(body) : { success: true, token: 'tok-new' });
     }
     if (url.includes('/api/auth/logout')) return json({ success: true });
 

@@ -1,5 +1,20 @@
 import { describe, it, expect } from "vitest";
+import { env } from "cloudflare:workers";
 import { api, getToken, login, registerUser } from "./helpers";
+
+async function legacyToken(userId: number, email: string): Promise<string> {
+  const payloadB64 = btoa(JSON.stringify({ userId, email, exp: Date.now() + 60 * 60 * 1000 }));
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(env.JWT_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(payloadB64));
+  return `${payloadB64}.${btoa(String.fromCharCode(...new Uint8Array(signature)))}`;
+}
 
 describe("POST /api/auth/register", () => {
   it("registers a new allowed user and returns a token", async () => {
@@ -26,6 +41,12 @@ describe("POST /api/auth/register", () => {
   it("rejects missing fields", async () => {
     const res = await api("POST", "/api/auth/register", { body: { email: "test@example.com" } });
     expect(res.status).toBe(400);
+  });
+
+  it("rejects a password shorter than 8 characters", async () => {
+    const res = await registerUser("test@example.com", "1234567");
+    expect(res.status).toBe(400);
+    expect(res.json?.error).toBe("Password must be at least 8 characters");
   });
 });
 
@@ -107,11 +128,52 @@ describe("PUT /api/auth/password", () => {
       body: { currentPassword: "password123", newPassword: "newpassword123" },
     });
     expect(res.status).toBe(200);
+    expect(typeof res.json?.token).toBe("string");
 
     const oldLogin = await login("test@example.com", "password123");
     expect(oldLogin.status).toBe(401);
 
     const newLogin = await login("test@example.com", "newpassword123");
     expect(newLogin.status).toBe(200);
+  });
+
+  it("invalidates old tokens and returns a working token for the current session", async () => {
+    const token = await getToken();
+    const otherSession = await login();
+    expect(otherSession.status).toBe(200);
+
+    const res = await api("PUT", "/api/auth/password", {
+      token,
+      body: { currentPassword: "password123", newPassword: "newpassword123" },
+    });
+    expect(res.status).toBe(200);
+    const freshToken = res.json?.token;
+    expect(typeof freshToken).toBe("string");
+
+    const oldSessionRes = await api("GET", "/api/sync?since=0", { token: otherSession.json?.token });
+    expect(oldSessionRes.status).toBe(401);
+
+    const freshSessionRes = await api("GET", "/api/sync?since=0", { token: freshToken });
+    expect(freshSessionRes.status).toBe(200);
+  });
+
+  it("keeps legacy tokens without tv valid until a password change", async () => {
+    const registered = await registerUser();
+    const legacy = await legacyToken(registered.json?.userId, "test@example.com");
+
+    const beforeChange = await api("GET", "/api/sync?since=0", { token: legacy });
+    expect(beforeChange.status).toBe(200);
+
+    const res = await api("PUT", "/api/auth/password", {
+      token: legacy,
+      body: { currentPassword: "password123", newPassword: "newpassword123" },
+    });
+    expect(res.status).toBe(200);
+
+    const afterChange = await api("GET", "/api/sync?since=0", { token: legacy });
+    expect(afterChange.status).toBe(401);
+
+    const freshSession = await api("GET", "/api/sync?since=0", { token: res.json?.token });
+    expect(freshSession.status).toBe(200);
   });
 });

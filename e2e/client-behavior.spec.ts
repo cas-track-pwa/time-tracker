@@ -9,6 +9,38 @@ test.beforeEach(async ({ page }) => {
   page.on('dialog', (dialog) => dialog.accept());
 });
 
+test('rejects a short registration password before calling the API', async ({ page }) => {
+  await mockApi(page);
+  await openApp(page);
+  await page.click('#tabRegisterAuth');
+  await page.fill('#authEmail', 'new@example.com');
+  await page.fill('#authPassword', 'short');
+  await page.click('#authBtn');
+  await expect(page.locator('#authError')).toHaveText('Password must be at least 8 characters');
+  expect(await page.evaluate(() => localStorage.getItem('authToken'))).toBeNull();
+});
+
+test('stores the fresh token returned by a password change', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('authToken', 'tok-old');
+    localStorage.setItem('userId', 'u1');
+    localStorage.setItem('activeUserId', 'u1');
+    localStorage.setItem('syncProtocolVersion', '2');
+  });
+  await mockApi(page, {
+    onChangePassword: () => ({ success: true, token: 'tok-new', userId: 'u1', email: 'test@example.com' })
+  });
+  await openApp(page);
+  await page.click('#btnUserMenu');
+  await page.click('#btnChangePasswordDropdown');
+  await page.fill('#changeCurrentPassword', 'password123');
+  await page.fill('#changeNewPassword', 'newpassword123');
+  await page.fill('#changeConfirmPassword', 'newpassword123');
+  await page.click('#changePasswordBtn');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('authToken'))).toBe('tok-new');
+  await expect(page.locator('#changePasswordSuccess')).toContainText('Other devices have been signed out');
+});
+
 test('backfills clientId on legacy rows that lack one', async ({ page }) => {
   await openApp(page);
   // Simulate a row created before the cross-device identity existed.

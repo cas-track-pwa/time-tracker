@@ -192,6 +192,13 @@ async function registerUser(request, env) {
       });
     }
 
+    if (typeof password !== 'string' || password.length < 8) {
+      return new Response(JSON.stringify({ error: 'Password must be at least 8 characters' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
     // Check if email is in allowed users list
     if (!(await isUserAllowed(email, env))) {
       return new Response(JSON.stringify({ error: 'Access denied - email not authorized' }), {
@@ -210,7 +217,7 @@ async function registerUser(request, env) {
       ).bind(email.toLowerCase(), passwordHash).run();
 
       const userId = result.meta?.last_row_id ?? result.results?.[0]?.id;
-      const token = await createToken(env, userId, email.toLowerCase());
+      const token = await createToken(env, userId, email.toLowerCase(), 0);
 
       return new Response(JSON.stringify({
         success: true,
@@ -260,7 +267,7 @@ async function loginUser(request, env) {
 
     // Look up user in D1
     const user = await env.DB.prepare(
-      'SELECT id, email, password_hash FROM users WHERE email = ?'
+      'SELECT id, email, password_hash, token_version FROM users WHERE email = ?'
     ).bind(email.toLowerCase()).first();
 
     if (!user) {
@@ -280,7 +287,7 @@ async function loginUser(request, env) {
     }
 
     // Generate signed token
-    const token = await createToken(env, user.id, user.email);
+    const token = await createToken(env, user.id, user.email, user.token_version ?? 0);
 
     return new Response(JSON.stringify({
       success: true,
@@ -317,7 +324,7 @@ async function changePassword(request, env) {
       });
     }
 
-    if (newPassword.length < 8) {
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
       return new Response(JSON.stringify({ error: 'New password must be at least 8 characters' }), {
         status: 400,
         headers: { 'Content-Type': 'application/json' }
@@ -326,7 +333,7 @@ async function changePassword(request, env) {
 
     // Get user's current password hash
     const user = await env.DB.prepare(
-      'SELECT password_hash FROM users WHERE id = ?'
+      'SELECT email, password_hash FROM users WHERE id = ?'
     ).bind(userId).first();
 
     if (!user) {
@@ -347,11 +354,16 @@ async function changePassword(request, env) {
 
     // Hash and update the new password
     const newPasswordHash = await hashPassword(newPassword);
-    await env.DB.prepare(
-      'UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+    const updateResult = await env.DB.prepare(
+      'UPDATE users SET password_hash = ?, token_version = token_version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? RETURNING token_version'
     ).bind(newPasswordHash, userId).run();
+    const tokenVersion = updateResult.results?.[0]?.token_version;
+    if (!Number.isInteger(tokenVersion)) {
+      throw new Error('Failed to update password');
+    }
+    const token = await createToken(env, userId, user.email, tokenVersion);
 
-    return new Response(JSON.stringify({ success: true }), {
+    return new Response(JSON.stringify({ success: true, token, userId, email: user.email }), {
       headers: { 'Content-Type': 'application/json' }
     });
   } catch (error) {
@@ -394,7 +406,11 @@ async function getUserIdFromToken(request, env) {
 
   const token = authHeader.slice(7);
   const payload = await verifyToken(env, token);
-  return payload?.userId || null;
+  if (!payload?.userId) return null;
+
+  const user = await env.DB.prepare('SELECT token_version FROM users WHERE id = ?').bind(payload.userId).first();
+  if (!user || (user.token_version ?? 0) !== payload.tv) return null;
+  return payload.userId;
 }
 
 // Check if email is in allowed users list
@@ -669,10 +685,11 @@ async function getSyncChanges(request, env, url) {
 // --- Token Management (HMAC-signed) ---
 
 // Create a signed token: base64(payload).base64(signature)
-async function createToken(env, userId, email) {
+async function createToken(env, userId, email, tokenVersion = 0) {
   const payload = {
     userId,
     email,
+    tv: tokenVersion,
     exp: Date.now() + TOKEN_EXPIRY_MS,
   };
   const payloadB64 = btoa(JSON.stringify(payload));
@@ -700,7 +717,8 @@ async function verifyToken(env, token) {
     const payload = JSON.parse(atob(payloadB64));
     if (payload.exp < Date.now()) return null;
 
-    return { userId: payload.userId, email: payload.email };
+    const tv = Number.isInteger(payload.tv) && payload.tv >= 0 ? payload.tv : 0;
+    return { userId: payload.userId, email: payload.email, tv };
   } catch {
     return null;
   }

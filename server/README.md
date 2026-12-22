@@ -6,6 +6,8 @@ running the Time Tracker backend on your own server.
 It speaks the exact same HTTP contract as the Worker, so the PWA needs only a new
 `API_BASE`. Tokens and password hashes are byte-compatible with `worker.js`: reuse
 the same `JWT_SECRET` and existing sessions, devices, and passwords keep working.
+Changing a password bumps the user's token version, invalidating existing tokens
+on other devices while returning a fresh token for the current session.
 
 ## Endpoints
 
@@ -14,7 +16,7 @@ the same `JWT_SECRET` and existing sessions, devices, and passwords keep working
 | `POST` | `/api/auth/register` | allowlist | Create a user, returns `{ token, userId, email }` |
 | `POST` | `/api/auth/login` | allowlist | Returns `{ token, userId, email }` |
 | `POST` | `/api/auth/logout` | Bearer | Adds the token to the blocklist |
-| `PUT` | `/api/auth/password` | Bearer | Change password (`currentPassword`, `newPassword`) |
+| `PUT` | `/api/auth/password` | Bearer | Change password (`currentPassword`, `newPassword`); invalidates older tokens and returns a fresh `token` |
 | `POST` | `/api/sync` | Bearer | Upsert a batch of logs (max 250) |
 | `GET` | `/api/sync?since=<epochMs>` | Bearer | Pull rows changed since the cursor |
 | `GET` | `/health` | none | Liveness probe |

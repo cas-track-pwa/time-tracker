@@ -41,8 +41,8 @@ function signData(data) {
     return crypto.createHmac('sha256', jwtSecret()).update(data, 'utf8').digest('base64');
 }
 
-export function createToken(userId, email) {
-    const payload = { userId, email, exp: Date.now() + TOKEN_EXPIRY_MS };
+export function createToken(userId, email, tokenVersion = 0) {
+    const payload = { userId, email, tv: tokenVersion, exp: Date.now() + TOKEN_EXPIRY_MS };
     const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
     return `${payloadB64}.${signData(payloadB64)}`;
 }
@@ -62,7 +62,8 @@ export function verifyToken(token) {
         const payload = JSON.parse(Buffer.from(payloadB64, 'base64').toString('utf8'));
         if (payload.exp < Date.now()) return null;
 
-        return { userId: payload.userId, email: payload.email };
+        const tv = Number.isInteger(payload.tv) && payload.tv >= 0 ? payload.tv : 0;
+        return { userId: payload.userId, email: payload.email, tv };
     } catch {
         return null;
     }
@@ -72,7 +73,10 @@ export function getUserIdFromToken(req) {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
     const payload = verifyToken(authHeader.slice(7));
-    return payload ? payload.userId : null;
+    if (!payload) return null;
+    const user = db.prepare('SELECT token_version FROM users WHERE id = ?').get(payload.userId);
+    if (!user || (user.token_version ?? 0) !== payload.tv) return null;
+    return payload.userId;
 }
 
 // --- Allowed users (KV list, then FALLBACK_ALLOWED_USERS) -------------------
@@ -103,6 +107,9 @@ export function registerUser(body) {
     if (!email || !password) {
         return { status: 400, body: { error: 'Email and password are required' } };
     }
+    if (typeof password !== 'string' || password.length < 8) {
+        return { status: 400, body: { error: 'Password must be at least 8 characters' } };
+    }
     if (!isUserAllowed(email)) {
         return { status: 403, body: { error: 'Access denied - email not authorized' } };
     }
@@ -111,7 +118,7 @@ export function registerUser(body) {
         const info = db.prepare('INSERT INTO users (email, password_hash) VALUES (?, ?)')
             .run(email.toLowerCase(), hashPassword(password));
         const userId = Number(info.lastInsertRowid);
-        return { body: { success: true, token: createToken(userId, email.toLowerCase()), userId, email } };
+        return { body: { success: true, token: createToken(userId, email.toLowerCase(), 0), userId, email } };
     } catch (e) {
         if (String(e.message).includes('UNIQUE')) {
             return { status: 409, body: { error: 'User already exists' } };
@@ -129,13 +136,13 @@ export function loginUser(body) {
         return { status: 403, body: { error: 'Access denied - email not authorized' } };
     }
 
-    const user = db.prepare('SELECT id, email, password_hash FROM users WHERE email = ?')
+    const user = db.prepare('SELECT id, email, password_hash, token_version FROM users WHERE email = ?')
         .get(email.toLowerCase());
     if (!user || !verifyPassword(password, user.password_hash)) {
         return { status: 401, body: { error: 'Invalid credentials' } };
     }
 
-    return { body: { success: true, token: createToken(user.id, user.email), userId: user.id, email: user.email } };
+    return { body: { success: true, token: createToken(user.id, user.email, user.token_version ?? 0), userId: user.id, email: user.email } };
 }
 
 export function changePassword(userId, body) {
@@ -143,11 +150,11 @@ export function changePassword(userId, body) {
     if (!currentPassword || !newPassword) {
         return { status: 400, body: { error: 'Current password and new password are required' } };
     }
-    if (newPassword.length < 8) {
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
         return { status: 400, body: { error: 'New password must be at least 8 characters' } };
     }
 
-    const user = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(userId);
+    const user = db.prepare('SELECT email, password_hash FROM users WHERE id = ?').get(userId);
     if (!user) {
         return { status: 404, body: { error: 'User not found' } };
     }
@@ -155,9 +162,12 @@ export function changePassword(userId, body) {
         return { status: 401, body: { error: 'Current password is incorrect' } };
     }
 
-    db.prepare('UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
-        .run(hashPassword(newPassword), userId);
-    return { body: { success: true } };
+    const updated = db.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? RETURNING token_version')
+        .get(hashPassword(newPassword), userId);
+    if (!updated) {
+        throw new Error('Failed to update password');
+    }
+    return { body: { success: true, token: createToken(userId, user.email, updated.token_version), userId, email: user.email } };
 }
 
 export function logoutUser(req) {
