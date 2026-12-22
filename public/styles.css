@@ -199,6 +199,8 @@ main { flex: 1; min-height: 0; padding: 1rem; display: flex; flex-direction: col
 .log-history-list { display: flex; flex-direction: column; gap: 0.75rem; }
 .empty-state { text-align: center; font-size: 0.875rem; color: var(--text-light); padding: 1rem 0; }
 .dark .empty-state { color: #6b7280; }
+.recent-logs-note { text-align: center; font-size: 0.75rem; color: var(--text-light); padding: 0.25rem 0; }
+.dark .recent-logs-note { color: #6b7280; }
 .log-card { background-color: var(--bg-card); border: 1px solid var(--border-color); border-radius: 0.75rem; padding: 1rem; box-shadow: var(--shadow-sm); display: flex; flex-direction: column; gap: 0.5rem; }
 .dark .log-card { background-color: #1f2937; border-color: #374151; }
 .log-card-header { display: flex; justify-content: space-between; align-items: flex-start; }
@@ -432,10 +434,10 @@ main { flex: 1; min-height: 0; padding: 1rem; display: flex; flex-direction: col
     .inv-col-date { width: 5%; }
     .inv-col-client { width: 8%; }
     .inv-col-billable { width: 5%; }
-    .inv-col-notes { width: 28%; }
+    .inv-col-notes { width: 26%; }
     .inv-col-parts { width: 7%; }
     .inv-col-invoice { width: 8%; }
-    .inv-col-actions { width: 5%; }
+    .inv-col-actions { width: 7%; }
 
     /* Center header text for columns with centered cell content */
     .invoicing-grid th.inv-col-remote,
@@ -476,6 +478,20 @@ main { flex: 1; min-height: 0; padding: 1rem; display: flex; flex-direction: col
     }
     .inv-cell-actions .btn-inv-edit:hover {
         background-color: var(--primary-hover, #2563eb);
+    }
+    .inv-cell-actions .btn-inv-delete {
+        padding: 0.25rem 0.5rem;
+        font-size: 0.75rem;
+        border: none;
+        border-radius: 0.25rem;
+        background-color: var(--rose, #f43f5e);
+        color: white;
+        cursor: pointer;
+        transition: all 0.15s ease-in-out;
+        margin-left: 0.25rem;
+    }
+    .inv-cell-actions .btn-inv-delete:hover {
+        background-color: var(--rose-hover, #e11d48);
     }
     .inv-cell-remote .remote-badge {
         display: inline-block;

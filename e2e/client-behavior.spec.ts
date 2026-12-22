@@ -397,3 +397,40 @@ test('invoicing mode keeps previously edited notes intact when another field is 
   expect(log.notes).toBe('Alpha  beta.\n\nGamma delta.');
   expect(log.invoiceNumber).toBe('INV-2');
 });
+
+test('recent logs show latest 50 while invoicing mode lists all and can delete', async ({ page }) => {
+  await mockApi(page);
+  await openApp(page);
+  const now = Date.now();
+  await seedLogs(
+    page,
+    Array.from({ length: 60 }, (_, i) =>
+      baseLog({
+        clientId: `limit-${i}`,
+        client: `Entry ${i}`,
+        startMs: now - (60 - i) * 3600_000,
+        endMs: now - (59 - i) * 3600_000,
+        durationMs: 3600_000,
+        updatedAt: now + i
+      })
+    )
+  );
+  await page.reload();
+  await openApp(page);
+  await page.evaluate(() => hideAuthModal());
+
+  await page.waitForFunction(() => document.querySelectorAll('.log-card').length === 50);
+  await expect(page.locator('.recent-logs-note')).toContainText('latest 50 entries');
+  await expect(page.locator('.log-card').first()).toContainText('Entry 59');
+  await expect(page.locator('.log-history-list')).not.toContainText('Entry 0');
+
+  await page.evaluate(() => enterInvoicingMode());
+  await page.waitForFunction(() => document.querySelectorAll('.invoicing-row').length === 60);
+
+  const row = page.locator('.invoicing-row', { hasText: 'Entry 59' });
+  await row.locator('.btn-inv-delete').click();
+  await page.click('#btnConfirmDelete');
+
+  await expect.poll(async () => (await readLogs(page)).length).toBe(59);
+  await expect.poll(() => page.locator('.invoicing-row').count()).toBe(59);
+});

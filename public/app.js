@@ -936,6 +936,8 @@ btnConfirmClear.addEventListener('click', () => {
     };
 });
 
+const RECENT_LOGS_LIMIT = 50;
+
 function renderLogs() {
     if (!db) return;
     const store = db.transaction(["logs"], "readonly").objectStore("logs");
@@ -954,7 +956,7 @@ function renderLogs() {
 
         btnClear.classList.remove('hidden');
         let html = "";
-        logs.forEach(log => {
+        logs.slice(0, RECENT_LOGS_LIMIT).forEach(log => {
             const isRemoteEntry = isRemoteLog(log);
             const startMsVal = logStartMs(log);
             const durMs = logDurationMs(log);
@@ -1003,6 +1005,9 @@ function renderLogs() {
             html += '</div>';
             html += '</div>';
         });
+        if (logs.length > RECENT_LOGS_LIMIT) {
+            html += '<div class="recent-logs-note">Showing the latest ' + RECENT_LOGS_LIMIT + ' entries. Use Invoice Mode to view all entries.</div>';
+        }
         logHistory.innerHTML = html;
         if (isInvoicingMode) renderInvoicingMode();
     };
@@ -3014,7 +3019,7 @@ function renderInvoicingMode() {
             html += '<td class="inv-cell-notes" contenteditable="true" data-field="notes" data-id="' + log.id + '" data-original="' + escapeHtml(log.notes || '') + '" title="Click to edit notes">' + (log.notes && log.notes.trim() ? formatNotesDisplay(log.notes) : '<em style="color:var(--text-muted, #9ca3af);">No notes</em>') + '</td>';
             html += '<td class="inv-cell-parts">' + (log.parts ? escapeHtml(log.parts) : '') + '</td>';
             html += '<td class="inv-cell-invoice" contenteditable="true" data-field="invoiceNumber" data-id="' + log.id + '" data-original="' + escapeHtml(invoiceVal) + '" title="Click to add invoice number">' + (invoiceVal ? escapeHtml(invoiceVal) : '') + '</td>';
-            html += '<td class="inv-cell-actions"><button class="btn-inv-edit" onclick="editLog(' + log.id + ')">Edit</button></td>';
+            html += '<td class="inv-cell-actions"><button class="btn-inv-edit" onclick="editLog(' + log.id + ')">Edit</button> <button class="btn-inv-delete" onclick="deleteLog(' + log.id + ')">Delete</button></td>';
             html += '</tr>';
         });
 
